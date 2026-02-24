@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>SHADOW OPS: ELITE VITALITY</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@900&display=swap');
+        body { margin: 0; overflow: hidden; background: #010206; font-family: 'Big Shoulders Display', sans-serif; cursor: crosshair; user-select: none; }
+        canvas { display: block; }
+
+        #hud { position: absolute; inset: 0; pointer-events: none; color: white; display: none; }
+        .stat-group { position: absolute; bottom: 40px; }
+        #life-ui { left: 50px; }
+        #ammo-ui { right: 50px; text-align: right; }
+        
+        .bar-bg { width: 350px; height: 15px; background: rgba(255,255,255,0.05); border: 1px solid #222; overflow: hidden; }
+        #hp-fill { height: 100%; background: linear-gradient(90deg, #0088ff, #00ffcc); width: 100%; transition: 0.1s; }
+        
+        #screens { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 100; }
+        .screen { background: #000; color: white; text-align: center; padding: 60px; border: 4px solid #111; display: none; }
+        #menu { display: block; }
+        
+        .btn { padding: 15px 60px; background: #fff; color: #000; border: none; font-family: inherit; font-size: 24px; font-weight: 900; cursor: pointer; border-radius: 4px; }
+        .btn:hover { background: #00ffcc; transform: scale(1.05); }
+        #damage-flash { position: absolute; inset: 0; background: rgba(255,0,0,0.3); opacity: 0; pointer-events: none; }
+    </style>
+</head>
+<body>
+
+<div id="damage-flash"></div>
+<div id="screens">
+    <div id="menu" class="screen">
+        <h1 style="font-size: 80px; margin: 0;">ELITE OPERATOR</h1>
+        <p style="letter-spacing: 5px; color: #00ffcc;">LONG-TERM SURVIVAL MODE ACTIVE</p>
+        <p style="opacity: 0.5;">[WASD] MOVE | [ENTER/MOUSE] FIRE | [SPACE] RELOAD</p>
+        <button class="btn" onclick="init()">DEPLOY</button>
+    </div>
+    <div id="game-over" class="screen">
+        <h1 style="font-size: 80px; margin: 0; color: #ff3b3b;">MISSION FAILED</h1>
+        <button class="btn" onclick="location.reload()">RE-DEPLOY</button>
+    </div>
+    <div id="victory" class="screen">
+        <h1 style="font-size: 80px; margin: 0; color: #00ffcc;">MISSION COMPLETE</h1>
+        <button class="btn" onclick="location.reload()">RE-DEPLOY</button>
+    </div>
+</div>
+
+<div id="hud">
+    <div style="position: absolute; top: 40px; width: 100%; text-align: center; font-size: 24px; letter-spacing: 5px; color: #00ffcc;">CONFIRMED KILLS: <span id="k-count">0</span> / 10</div>
+    <div id="life-ui" class="stat-group">
+        <div style="font-size: 14px; letter-spacing: 2px; margin-bottom: 5px;">TACTICAL ARMOR INTEGRITY</div>
+        <div class="bar-bg"><div id="hp-fill"></div></div>
+    </div>
+    <div id="ammo-ui" class="stat-group"><div id="ammo-val" style="font-size: 70px; line-height: 0.8;">30</div></div>
+</div>
+
+<canvas id="c"></canvas>
+
+<script>
+const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+let w, h, active = false, playerHp = 100, kills = 0, ammo = 30;
+let keys = {}, bullets = [], enemyBullets = [], enemies = [], lastShot = 0, isReloading = false;
+let player = { x: 0, y: 0, angle: 0 };
+let lastDmgTime = 0;
+
+const resize = () => { w = canvas.width = window.innerWidth; h = canvas.height = window.innerHeight; };
+window.onresize = resize; resize();
+
+window.onkeydown = e => { 
+    keys[e.code] = true; 
+    if(e.code === 'Space' && active && !isReloading) reload(); 
+    if(e.code === 'Enter' && active && !isReloading) fire();
+};
+window.onkeyup = e => keys[e.code] = false;
+window.onmousedown = () => { if(active && !isReloading) fire(); };
+
+function init() { active = true; document.getElementById('menu').style.display = 'none'; document.getElementById('hud').style.display = 'block'; player.x = w/2; player.y = h/2; }
+
+function reload() {
+    isReloading = true;
+    setTimeout(() => { ammo = 30; isReloading = false; document.getElementById('ammo-val').innerText = ammo; }, 1000);
+}
+
+function fire() {
+    if(ammo <= 0 || Date.now() - lastShot < 100) return;
+    ammo--; lastShot = Date.now();
+    document.getElementById('ammo-val').innerText = ammo;
+    bullets.push({ x: player.x, y: player.y, vx: Math.cos(player.angle)*15, vy: Math.sin(player.angle)*15 });
+}
+
+function update() {
+    if(!active) return;
+
+    // Movement
+    let dx = 0, dy = 0;
+    if(keys['KeyW']) dy -= 4.5; if(keys['KeyS']) dy += 4.5;
+    if(keys['KeyA']) dx -= 4.5; if(keys['KeyD']) dx += 4.5;
+
+    // Scroll World
+    [enemies, bullets, enemyBullets].forEach(arr => arr.forEach(o => { o.x -= dx; o.y -= dy; }));
+
+    // 360 Rotation Aiming
+    let mx = window.event?.clientX || w/2;
+    let my = window.event?.clientY || h/2;
+    player.angle = Math.atan2(my - player.y, mx - player.x);
+
+    // Passive Regen (Heal if not hit for 3 seconds)
+    if(Date.now() - lastDmgTime > 3000 && playerHp < 100) {
+        playerHp = Math.min(100, playerHp + 0.1);
+        document.getElementById('hp-fill').style.width = playerHp + '%';
+    }
+
+    // Player Bullets
+    bullets.forEach((b, bi) => {
+        b.x += b.vx; b.y += b.vy;
+        enemies.forEach((en, ei) => {
+            if(Math.hypot(b.x - en.x, b.y - en.y) < 25) {
+                en.hp -= 25; bullets.splice(bi, 1);
+                if(en.hp <= 0) { 
+                    enemies.splice(ei, 1); kills++; 
+                    document.getElementById('k-count').innerText = kills;
+                    if(kills >= 10) endGame('victory');
+                }
+            }
+        });
+    });
+
+    // Enemy Spawning
+    if(enemies.length < 5 && Math.random() < 0.015) {
+        let ang = Math.random()*Math.PI*2;
+        enemies.push({ x: w/2 + Math.cos(ang)*800, y: h/2 + Math.sin(ang)*800, hp: 100, lastFire: 0 });
+    }
+
+    enemies.forEach(en => {
+        let dist = Math.hypot(player.x - en.x, player.y - en.y);
+        let ang = Math.atan2(player.y - en.y, player.x - en.x);
+        if(dist > 300) { en.x += Math.cos(ang)*2; en.y += Math.sin(ang)*2; }
+        
+        if(Date.now() - en.lastFire > 2000) {
+            enemyBullets.push({ x: en.x, y: en.y, vx: Math.cos(ang)*6, vy: Math.sin(ang)*6 });
+            en.lastFire = Date.now();
+        }
+    });
+
+    // Enemy Bullets hitting Player
+    enemyBullets.forEach((eb, ebi) => {
+        eb.x += eb.vx; eb.y += eb.vy;
+        if(Math.hypot(eb.x - player.x, eb.y - player.y) < 20) {
+            enemyBullets.splice(ebi, 1);
+            takeDamage(8); // Lowered damage for "Long time life"
+        }
+    });
+}
+
+function takeDamage(amt) {
+    playerHp -= amt;
+    lastDmgTime = Date.now();
+    document.getElementById('hp-fill').style.width = playerHp + '%';
+    document.getElementById('damage-flash').style.opacity = 1;
+    setTimeout(()=> document.getElementById('damage-flash').style.opacity = 0, 150);
+    if(playerHp <= 0) endGame('game-over');
+}
+
+function endGame(id) { active = false; document.getElementById('hud').style.display = 'none'; document.getElementById(id).style.display = 'block'; }
+
+function draw() {
+    ctx.fillStyle = '#010206'; ctx.fillRect(0,0,w,h);
+    if(!active) { requestAnimationFrame(draw); return; }
+
+    // Enemies
+    enemies.forEach(en => {
+        ctx.fillStyle = '#ff3b3b'; ctx.shadowBlur = 10; ctx.shadowColor = 'red';
+        ctx.beginPath(); ctx.arc(en.x, en.y, 16, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+        ctx.fillStyle = '#333'; ctx.fillRect(en.x - 20, en.y - 30, 40, 4);
+        ctx.fillStyle = '#ff3b3b'; ctx.fillRect(en.x - 20, en.y - 30, (en.hp/100)*40, 4);
+    });
+
+    // Radar Arrow (Points to nearest enemy)
+    if(enemies.length > 0) {
+        let ang = Math.atan2(enemies[0].y - player.y, enemies[0].x - player.x);
+        ctx.save(); ctx.translate(player.x, player.y); ctx.rotate(ang);
+        ctx.fillStyle = '#fb0'; ctx.beginPath(); ctx.moveTo(60, -6); ctx.lineTo(80, 0); ctx.lineTo(60, 6); ctx.fill(); ctx.restore();
+    }
+
+    ctx.fillStyle = '#fff'; bullets.forEach(b => ctx.fillRect(b.x-2, b.y-2, 6, 6));
+    ctx.fillStyle = '#ff3b3b'; enemyBullets.forEach(eb => { ctx.beginPath(); ctx.arc(eb.x, eb.y, 5, 0, 7); ctx.fill(); });
+
+    // Player (360 Rotation)
+    ctx.save(); ctx.translate(player.x, player.y); ctx.rotate(player.angle);
+    ctx.fillStyle = '#00ffcc'; ctx.shadowBlur = 15; ctx.shadowColor = '#00ffcc';
+    ctx.beginPath(); ctx.arc(0,0,22,0,7); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.fillStyle = '#000'; ctx.fillRect(15, -5, 35, 10); ctx.restore();
+
+    update(); requestAnimationFrame(draw);
+}
+draw();
+</script>
+</body>
+</html>
